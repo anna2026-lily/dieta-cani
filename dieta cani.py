@@ -1,3 +1,4 @@
+import json
 import streamlit as st
 import pandas as pd
 import gspread
@@ -23,7 +24,7 @@ def adesso():
 
 @st.cache_resource
 def foglio():
-    gc = gspread.service_account_from_dict(dict(st.secrets["gcp_service_account"]))
+    gc = gspread.service_account_from_dict(json.loads(st.secrets["gcp_json"]))
     return gc.open_by_key(st.secrets["sheet_id"])
 
 
