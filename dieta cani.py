@@ -2,7 +2,7 @@ import json
 import streamlit as st
 import pandas as pd
 import gspread
-from datetime import datetime
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 st.set_page_config(page_title="Tosca & Evita", page_icon="🐕", layout="centered")
@@ -51,9 +51,24 @@ alimenti = leggi("alimenti", COL_ALIMENTI)
 pasti = leggi("pasti", COL_PASTI)
 profili = leggi("profili", COL_PROFILI)
 
+
+def pasti_con_nutrienti():
+    m = pasti.merge(alimenti, left_on="alimento", right_on="nome", how="left")
+    for n in NUTRIENTI:
+        m[n] = m[n].fillna(0) * m["grammi"] / 100
+    return m
+
+
+def salva_pasti(df):
+    w = scheda("pasti", COL_PASTI)
+    w.clear()
+    w.update(range_name="A1", values=[COL_PASTI] + df[COL_PASTI].values.tolist())
+    st.cache_data.clear()
+
+
 st.title("🐕 Tosca & Evita")
-tab_pasto, tab_oggi, tab_alimenti, tab_profili, tab_storico = st.tabs(
-    ["Pasto", "Oggi", "Alimenti", "Profili", "Storico"])
+tab_pasto, tab_oggi, tab_riepilogo, tab_alimenti, tab_profili, tab_storico = st.tabs(
+    ["Pasto", "Oggi", "Riepilogo", "Alimenti", "Profili", "Storico"])
 
 # ---------- PASTO ----------
 with tab_pasto:
@@ -94,9 +109,7 @@ with tab_pasto:
 # ---------- OGGI ----------
 with tab_oggi:
     g = st.date_input("Giorno", adesso().date(), key="giorno_oggi")
-    m = pasti.merge(alimenti, left_on="alimento", right_on="nome", how="left")
-    for n in NUTRIENTI:
-        m[n] = m[n].fillna(0) * m["grammi"] / 100
+    m = pasti_con_nutrienti()
     for c in CANI:
         st.subheader(c)
         d = m[(m["data"].astype(str) == str(g)) & (m["cane"] == c)]
@@ -107,6 +120,17 @@ with tab_oggi:
             st.markdown(f"**{p}**")
             st.dataframe(dd[["ora", "alimento", "grammi"]],
                          hide_index=True, use_container_width=True)
+            with st.expander(f"Cambia dosi · {p}"):
+                fatt = st.number_input(
+                    "Moltiplica le dosi per (1.2 = +20%)", min_value=0.1,
+                    max_value=5.0, value=1.0, step=0.1, key=f"mol_{c}_{p}_{g}")
+                if st.button("Applica", key=f"app_{c}_{p}_{g}"):
+                    nuovo = pasti.copy()
+                    nuovo.loc[dd.index, "grammi"] = (
+                        nuovo.loc[dd.index, "grammi"] * fatt).round(1)
+                    salva_pasti(nuovo)
+                    st.success("Dosi aggiornate")
+                    st.rerun()
         tot = d[NUTRIENTI].sum()
         p = profili[profili["cane"] == c]
         if p.empty:
@@ -117,10 +141,48 @@ with tab_oggi:
             perc = (tot / obj.where(obj > 0) * 100).round(0)
             st.dataframe(pd.DataFrame({"assunto": tot.round(1),
                                        "obiettivo": obj,
+                                       "manca": (obj - tot).clip(lower=0).round(1),
                                        "%": perc}),
                          use_container_width=True)
         if tot["fosforo"] > 0:
             st.caption(f"Rapporto calcio/fosforo: {tot['calcio'] / tot['fosforo']:.2f}")
+
+# ---------- RIEPILOGO ----------
+with tab_riepilogo:
+    st.caption("Quanto manca per raggiungere l'obiettivo del periodo "
+               "(obiettivo giornaliero × giorni del periodo).")
+    periodo = st.radio("Periodo", ["Giorno", "Settimana", "Mese"], horizontal=True)
+    gr = st.date_input("Giorno di riferimento", adesso().date(), key="giorno_riepilogo")
+    if periodo == "Giorno":
+        inizio = fine = gr
+    elif periodo == "Settimana":
+        inizio = gr - timedelta(days=gr.weekday())
+        fine = inizio + timedelta(days=6)
+    else:
+        inizio = gr.replace(day=1)
+        fine = (inizio.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
+    giorni = (fine - inizio).days + 1
+    st.caption(f"Dal {inizio:%d/%m/%Y} al {fine:%d/%m/%Y} ({giorni} giorni)")
+
+    m2 = pasti_con_nutrienti()
+    dt = pd.to_datetime(m2["data"], errors="coerce")
+    for c in CANI:
+        st.subheader(c)
+        sel = m2[(dt >= pd.Timestamp(inizio)) & (dt <= pd.Timestamp(fine)) & (m2["cane"] == c)]
+        tot = sel[NUTRIENTI].sum()
+        p = profili[profili["cane"] == c]
+        if p.empty:
+            st.caption("Imposta il profilo nella scheda Profili per vedere cosa manca.")
+            st.dataframe(tot.round(1).rename("assunto").to_frame(),
+                         use_container_width=True)
+        else:
+            obj = p.iloc[0][NUTRIENTI].astype(float) * giorni
+            st.dataframe(pd.DataFrame({
+                "assunto": tot.round(1),
+                "obiettivo": obj.round(1),
+                "manca": (obj - tot).clip(lower=0).round(1),
+                "%": (tot / obj.where(obj > 0) * 100).round(0)}),
+                use_container_width=True)
 
 # ---------- ALIMENTI ----------
 with tab_alimenti:
