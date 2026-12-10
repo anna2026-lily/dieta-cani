@@ -125,17 +125,59 @@ with tab_oggi:
 # ---------- ALIMENTI ----------
 with tab_alimenti:
     st.caption("Valori per 100 g: kcal, proteine/carboidrati/grassi/fibre in g, "
-               "minerali in mg. Puoi modificare, aggiungere o togliere righe.")
-    ed = st.data_editor(alimenti, num_rows="dynamic", use_container_width=True,
-                        hide_index=True, key="editor_alimenti")
-    if st.button("💾 Salva alimenti", type="primary"):
-        ed = ed[ed["nome"].astype(str).str.strip() != ""].fillna("")
+               "minerali in mg.")
+    NUOVO = "➕ Nuovo alimento"
+    scelta = st.selectbox("Alimento", [NUOVO] + alimenti["nome"].tolist(),
+                          key="scelta_alimento")
+    nuovo = scelta == NUOVO
+    r = None if nuovo else alimenti[alimenti["nome"] == scelta].iloc[0]
+    nome = st.text_input("Nome", value="" if nuovo else scelta,
+                         disabled=not nuovo, key=f"nome_{scelta}")
+    nota = st.text_input("Nota (es. crudo, cotto)",
+                         value="" if nuovo else str(r["nota"]), key=f"nota_{scelta}")
+    vals = {}
+    cols = st.columns(2)
+    for i, n in enumerate(NUTRIENTI):
+        vals[n] = cols[i % 2].number_input(
+            f"{n} ({UNITA.get(n, 'mg')})", min_value=0.0, step=1.0,
+            value=0.0 if nuovo else float(r[n]), key=f"{n}_{scelta}")
+
+    def scrivi_alimenti(righe):
         w = scheda("alimenti", COL_ALIMENTI)
         w.clear()
-        w.update(range_name="A1", values=[COL_ALIMENTI] + ed[COL_ALIMENTI].values.tolist())
+        w.update(range_name="A1", values=[COL_ALIMENTI] + righe)
         st.cache_data.clear()
-        st.success("Alimenti salvati")
-        st.rerun()
+
+    if st.button("💾 Salva alimento", type="primary"):
+        righe = alimenti[COL_ALIMENTI].values.tolist()
+        riga = [nome.strip()] + [vals[n] for n in NUTRIENTI] + [nota]
+        if not nome.strip():
+            st.error("Scrivi il nome dell'alimento.")
+        elif nuovo and nome.strip() in alimenti["nome"].values:
+            st.error("Esiste già un alimento con questo nome: sceglilo dall'elenco.")
+        else:
+            if nuovo:
+                righe.append(riga)
+                for k in [f"nome_{scelta}", f"nota_{scelta}"] + [f"{n}_{scelta}" for n in NUTRIENTI]:
+                    st.session_state.pop(k, None)
+            else:
+                righe[int(alimenti.index[alimenti["nome"] == scelta][0])] = riga
+            scrivi_alimenti(righe)
+            st.success("Alimento salvato")
+            st.rerun()
+
+    if not nuovo:
+        st.divider()
+        conf = st.checkbox("Confermo che voglio eliminare questo alimento",
+                           key=f"conf_{scelta}")
+        if st.button("🗑️ Elimina alimento", disabled=not conf):
+            righe = alimenti[alimenti["nome"] != scelta][COL_ALIMENTI].values.tolist()
+            scrivi_alimenti(righe)
+            st.success("Alimento eliminato")
+            st.rerun()
+
+    st.divider()
+    st.dataframe(alimenti, hide_index=True, use_container_width=True)
 
 # ---------- PROFILI ----------
 with tab_profili:
