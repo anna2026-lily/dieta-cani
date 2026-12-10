@@ -166,6 +166,37 @@ with tab_profili:
 
 # ---------- STORICO ----------
 with tab_storico:
+    st.caption("Qui puoi correggere i pasti (tocca una cella) o eliminarli "
+               "(spunta 'elimina'). Le modifiche si applicano solo dopo la conferma.")
     f = st.radio("Cane", ["Tutti"] + CANI, horizontal=True, key="filtro_storico")
-    s = pasti if f == "Tutti" else pasti[pasti["cane"] == f]
-    st.dataframe(s.iloc[::-1], hide_index=True, use_container_width=True)
+    gs = st.date_input("Giorno", adesso().date(), key="giorno_storico")
+    mask = pasti["data"].astype(str) == str(gs)
+    if f != "Tutti":
+        mask &= pasti["cane"] == f
+    sub = pasti[mask].copy()
+    sub.insert(0, "elimina", False)
+    if sub.empty:
+        st.caption("Nessun pasto in questo giorno.")
+    else:
+        ed = st.data_editor(
+            sub, hide_index=True, use_container_width=True,
+            key=f"ed_storico_{f}_{gs}",
+            column_config={
+                "cane": st.column_config.SelectboxColumn("cane", options=CANI),
+                "pasto": st.column_config.SelectboxColumn("pasto", options=PASTI),
+                "alimento": st.column_config.SelectboxColumn(
+                    "alimento", options=alimenti["nome"].tolist()),
+                "grammi": st.column_config.NumberColumn("grammi", min_value=0.0, step=5.0),
+            })
+        conferma = st.checkbox("Confermo le modifiche e le eliminazioni")
+        if st.button("💾 Salva modifiche", disabled=not conferma):
+            nuovo = pasti.copy()
+            nuovo.loc[ed.index, COL_PASTI] = ed[COL_PASTI]
+            nuovo = nuovo.drop(index=ed.index[ed["elimina"]])
+            w = scheda("pasti", COL_PASTI)
+            w.clear()
+            w.update(range_name="A1",
+                     values=[COL_PASTI] + nuovo[COL_PASTI].values.tolist())
+            st.cache_data.clear()
+            st.success("Pasti aggiornati")
+            st.rerun()
