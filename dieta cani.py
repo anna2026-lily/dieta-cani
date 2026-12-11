@@ -80,6 +80,34 @@ def campo(label, valore=None, key=None, contenitore=st):
         return 0.0
 
 
+TOLLERANZA = 10  # % di scarto accettato attorno all'obiettivo (verde)
+LEGENDA = (f"🟩 nei limiti (±{TOLLERANZA}% dell'obiettivo) · "
+           "🟥 manca · 🟧 oltre il limite")
+
+
+def tabella_obiettivi(tot, obj):
+    df = pd.DataFrame({
+        "assunto": tot,
+        "obiettivo": obj,
+        "manca": (obj - tot).clip(lower=0),
+        "oltre": (tot - obj).clip(lower=0),
+        "%": (tot / obj.where(obj > 0) * 100).round(0)})
+
+    def colore(riga):
+        p = riga["%"]
+        if pd.isna(p):
+            return [""] * len(riga)
+        if p < 100 - TOLLERANZA:
+            bg = "#c62828"
+        elif p > 100 + TOLLERANZA:
+            bg = "#ef6c00"
+        else:
+            bg = "#2e7d32"
+        return [f"background-color: {bg}; color: white"] * len(riga)
+
+    return df.style.apply(colore, axis=1).format(precision=1, na_rep="–")
+
+
 def salva_pasti(df):
     w = scheda("pasti", COL_PASTI)
     w.clear()
@@ -130,6 +158,7 @@ with tab_pasto:
 # ---------- OGGI ----------
 with tab_oggi:
     g = st.date_input("Giorno", adesso().date(), key="giorno_oggi")
+    st.caption(LEGENDA)
     m = pasti_con_nutrienti()
     for c in CANI:
         st.subheader(c)
@@ -158,12 +187,7 @@ with tab_oggi:
                          use_container_width=True)
         else:
             obj = p.iloc[0][NUTRIENTI].astype(float)
-            perc = (tot / obj.where(obj > 0) * 100).round(0)
-            st.dataframe(pd.DataFrame({"assunto": tot.round(1),
-                                       "obiettivo": obj,
-                                       "manca": (obj - tot).clip(lower=0).round(1),
-                                       "%": perc}),
-                         use_container_width=True)
+            st.dataframe(tabella_obiettivi(tot, obj), use_container_width=True)
         if tot["fosforo"] > 0:
             st.caption(f"Rapporto calcio/fosforo: {tot['calcio'] / tot['fosforo']:.2f}")
 
@@ -183,6 +207,7 @@ with tab_riepilogo:
         fine = (inizio.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
     giorni = (fine - inizio).days + 1
     st.caption(f"Dal {inizio:%d/%m/%Y} al {fine:%d/%m/%Y} ({giorni} giorni)")
+    st.caption(LEGENDA)
 
     m2 = pasti_con_nutrienti()
     dt = pd.to_datetime(m2["data"], errors="coerce")
@@ -197,12 +222,7 @@ with tab_riepilogo:
                          use_container_width=True)
         else:
             obj = p.iloc[0][NUTRIENTI].astype(float) * giorni
-            st.dataframe(pd.DataFrame({
-                "assunto": tot.round(1),
-                "obiettivo": obj.round(1),
-                "manca": (obj - tot).clip(lower=0).round(1),
-                "%": (tot / obj.where(obj > 0) * 100).round(0)}),
-                use_container_width=True)
+            st.dataframe(tabella_obiettivi(tot, obj), use_container_width=True)
 
 # ---------- ALIMENTI ----------
 with tab_alimenti:
