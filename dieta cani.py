@@ -40,10 +40,13 @@ def scheda(nome, colonne):
 
 @st.cache_data(ttl=20)
 def leggi(nome, colonne):
-    df = pd.DataFrame(scheda(nome, colonne).get_all_records(), columns=colonne)
+    righe = scheda(nome, colonne).get_all_records(numericise_ignore=["all"])
+    df = pd.DataFrame(righe, columns=colonne)
     for c in colonne:
         if c in NUTRIENTI or c in ("grammi", "peso_kg"):
-            df[c] = pd.to_numeric(df[c], errors="coerce").fillna(0.0)
+            df[c] = pd.to_numeric(
+                df[c].astype(str).str.strip().str.replace(",", ".", regex=False),
+                errors="coerce").fillna(0.0)
     return df
 
 
