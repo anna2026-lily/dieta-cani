@@ -59,6 +59,24 @@ def pasti_con_nutrienti():
     return m
 
 
+def fmt(v):
+    return f"{v:g}".replace(".", ",")
+
+
+def campo(label, valore=None, key=None, contenitore=st):
+    """Campo numerico: accetta virgola o punto, parte vuoto se valore è None."""
+    testo = contenitore.text_input(label, value="" if valore is None else fmt(valore),
+                                   placeholder="0", key=key)
+    t = testo.strip().replace(",", ".")
+    if not t:
+        return 0.0
+    try:
+        return max(float(t), 0.0)
+    except ValueError:
+        contenitore.warning("Numero non valido")
+        return 0.0
+
+
 def salva_pasti(df):
     w = scheda("pasti", COL_PASTI)
     w.clear()
@@ -84,7 +102,7 @@ with tab_pasto:
         st.info("Prima aggiungi qualche alimento nella scheda Alimenti.")
     else:
         alim = st.selectbox("Alimento", alimenti["nome"].tolist())
-        grammi = st.number_input("Grammi", min_value=0.0, step=5.0)
+        grammi = campo("Grammi", None, key="grammi_pasto")
         if st.button("➕ Aggiungi al pasto") and grammi > 0:
             st.session_state.carrello.append({"alimento": alim, "grammi": grammi})
             st.rerun()
@@ -121,10 +139,9 @@ with tab_oggi:
             st.dataframe(dd[["ora", "alimento", "grammi"]],
                          hide_index=True, use_container_width=True)
             with st.expander(f"Cambia dosi · {p}"):
-                fatt = st.number_input(
-                    "Moltiplica le dosi per (1.2 = +20%)", min_value=0.1,
-                    max_value=5.0, value=1.0, step=0.1, key=f"mol_{c}_{p}_{g}")
-                if st.button("Applica", key=f"app_{c}_{p}_{g}"):
+                fatt = campo("Moltiplica le dosi per (1,2 = +20%)", 1.0,
+                             key=f"mol_{c}_{p}_{g}")
+                if st.button("Applica", key=f"app_{c}_{p}_{g}") and 0.1 <= fatt <= 5:
                     nuovo = pasti.copy()
                     nuovo.loc[dd.index, "grammi"] = (
                         nuovo.loc[dd.index, "grammi"] * fatt).round(1)
@@ -200,9 +217,9 @@ with tab_alimenti:
     vals = {}
     cols = st.columns(2)
     for i, n in enumerate(NUTRIENTI):
-        vals[n] = cols[i % 2].number_input(
-            f"{n} ({UNITA.get(n, 'mg')})", min_value=0.0, step=1.0,
-            value=0.0 if nuovo else float(r[n]), key=f"{n}_{scelta}")
+        vals[n] = campo(f"{n} ({UNITA.get(n, 'mg')})",
+                        None if nuovo else float(r[n]),
+                        key=f"{n}_{scelta}", contenitore=cols[i % 2])
 
     def scrivi_alimenti(righe):
         w = scheda("alimenti", COL_ALIMENTI)
@@ -250,15 +267,15 @@ with tab_profili:
         r = profili[profili["cane"] == c]
         r = r.iloc[0] if not r.empty else None
         with st.expander(c, expanded=(c == CANI[0])):
-            peso = st.number_input("Peso (kg)", min_value=0.0, step=0.1,
-                                   value=float(r["peso_kg"]) if r is not None else 0.0,
-                                   key=f"peso_{c}")
+            peso = campo("Peso (kg)",
+                         float(r["peso_kg"]) if r is not None else None,
+                         key=f"peso_{c}")
             vals = {}
             cols = st.columns(2)
             for i, n in enumerate(NUTRIENTI):
-                vals[n] = cols[i % 2].number_input(
-                    f"{n} ({UNITA.get(n, 'mg')})", min_value=0.0, step=1.0,
-                    value=float(r[n]) if r is not None else 0.0, key=f"{n}_{c}")
+                vals[n] = campo(f"{n} ({UNITA.get(n, 'mg')})",
+                                float(r[n]) if r is not None else None,
+                                key=f"{n}_{c}", contenitore=cols[i % 2])
         nuovi.append([c, peso] + [vals[n] for n in NUTRIENTI])
     if st.button("💾 Salva profili", type="primary"):
         w = scheda("profili", COL_PROFILI)
