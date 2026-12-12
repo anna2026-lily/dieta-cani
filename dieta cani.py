@@ -140,7 +140,8 @@ with tab_pasto:
             st.rerun()
 
     if st.session_state.carrello:
-        principali = ["kcal", "proteine", "carboidrati", "grassi", "calcio", "fosforo"]
+        principali = ["kcal", "proteine", "carboidrati", "grassi", "calcio",
+                      "fosforo", "potassio", "sodio", "magnesio", "ferro", "zinco"]
         car = pd.DataFrame(st.session_state.carrello).merge(
             alimenti, left_on="alimento", right_on="nome", how="left")
         for n in principali:
@@ -148,16 +149,16 @@ with tab_pasto:
         vista = car[["alimento", "grammi"] + principali].copy()
         totale = vista[["grammi"] + principali].sum()
         vista.loc[len(vista)] = ["TOTALE"] + totale.tolist()
-        st.dataframe(vista.round(1), hide_index=True, use_container_width=True)
-        st.caption("kcal · proteine/carboidrati/grassi in g · calcio/fosforo in mg")
+        st.dataframe(vista.round(2), hide_index=True, use_container_width=True)
+        st.caption("kcal · proteine/carboidrati/grassi in g · minerali in mg")
 
         p_cane = profili[profili["cane"] == cane]
         if not p_cane.empty:
             obj = p_cane.iloc[0][principali].astype(float)
-            perc = (totale[principali] / obj.where(obj > 0) * 100).dropna().round(0)
+            perc = (totale[principali] / obj.where(obj > 0) * 100).dropna().round(1)
             if not perc.empty:
                 st.caption("Questo pasto copre, dell'obiettivo giornaliero di "
-                           f"{cane}: " + " · ".join(f"{n} {int(v)}%" for n, v in perc.items()))
+                           f"{cane}: " + " · ".join(f"{n} {v:g}%" for n, v in perc.items()))
         if totale["fosforo"] > 0:
             st.caption(f"Rapporto calcio/fosforo del pasto: "
                        f"{totale['calcio'] / totale['fosforo']:.2f}")
