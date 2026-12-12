@@ -134,9 +134,11 @@ with tab_pasto:
         st.info("Prima aggiungi qualche alimento nella scheda Alimenti.")
     else:
         alim = st.selectbox("Alimento", alimenti["nome"].tolist())
-        grammi = campo("Grammi", None, key="grammi_pasto")
+        rp = st.session_state.setdefault("rn_pasto", 0)
+        grammi = campo("Grammi", None, key=f"grammi_pasto_{rp}")
         if st.button("➕ Aggiungi al pasto") and grammi > 0:
             st.session_state.carrello.append({"alimento": alim, "grammi": grammi})
+            st.session_state.rn_pasto += 1  # nuovo campo vuoto
             st.rerun()
 
     if st.session_state.carrello:
@@ -170,7 +172,7 @@ with tab_pasto:
             scheda("pasti", COL_PASTI).append_rows(righe)
             st.session_state.carrello = []
             st.cache_data.clear()
-            st.success(f"Pasto salvato per {cane}")
+            st.toast(f"Pasto salvato per {cane}")
             st.rerun()
         if s2.button("🗑️ Svuota"):
             st.session_state.carrello = []
@@ -222,6 +224,31 @@ with tab_oggi:
                         nuovo.loc[dd.index, "grammi"] * fatt).round(1)
                     salva_pasti(nuovo)
                     st.success("Dosi aggiornate")
+                    st.rerun()
+            with st.expander(f"Elimina o sposta righe · {p}"):
+                rr = st.session_state.setdefault("rn_righe", 0)
+                opzioni = {f"{k}. {riga['ora']} · {riga['alimento']} · {riga['grammi']:g} g": i
+                           for k, (i, riga) in enumerate(dd.iterrows(), start=1)}
+                scelte = st.multiselect("Seleziona le righe", list(opzioni),
+                                        key=f"sel_{c}_{p}_{g}_{rr}")
+                altro = PASTI[1] if p == PASTI[0] else PASTI[0]
+                conf = st.checkbox("Confermo l'operazione", key=f"cf_{c}_{p}_{g}_{rr}")
+                b1, b2 = st.columns(2)
+                pronto = bool(scelte) and conf
+                idxs = [opzioni[s] for s in scelte]
+                if b1.button("🗑️ Elimina righe", disabled=not pronto,
+                             key=f"del_{c}_{p}_{g}_{rr}"):
+                    salva_pasti(pasti.drop(index=idxs))
+                    st.session_state.rn_righe += 1
+                    st.toast("Righe eliminate")
+                    st.rerun()
+                if b2.button(f"↪️ Sposta nel {altro}", disabled=not pronto,
+                             key=f"mv_{c}_{p}_{g}_{rr}"):
+                    nuovo = pasti.copy()
+                    nuovo.loc[idxs, "pasto"] = altro
+                    salva_pasti(nuovo)
+                    st.session_state.rn_righe += 1
+                    st.toast(f"Righe spostate nel {altro}")
                     st.rerun()
         tot = d[NUTRIENTI].sum()
         p = profili[profili["cane"] == c]
@@ -278,16 +305,17 @@ with tab_alimenti:
                           key="scelta_alimento")
     nuovo = scelta == NUOVO
     r = None if nuovo else alimenti[alimenti["nome"] == scelta].iloc[0]
+    ra = st.session_state.setdefault("rn_alim", 0)
     nome = st.text_input("Nome", value="" if nuovo else scelta,
-                         disabled=not nuovo, key=f"nome_{scelta}")
+                         disabled=not nuovo, key=f"nome_{scelta}_{ra}")
     nota = st.text_input("Nota (es. crudo, cotto)",
-                         value="" if nuovo else str(r["nota"]), key=f"nota_{scelta}")
+                         value="" if nuovo else str(r["nota"]), key=f"nota_{scelta}_{ra}")
     vals = {}
     cols = st.columns(2)
     for i, n in enumerate(NUTRIENTI):
         vals[n] = campo(f"{n} ({UNITA.get(n, 'mg')})",
                         None if nuovo else float(r[n]),
-                        key=f"{n}_{scelta}", contenitore=cols[i % 2])
+                        key=f"{n}_{scelta}_{ra}", contenitore=cols[i % 2])
 
     def scrivi_alimenti(righe):
         w = scheda("alimenti", COL_ALIMENTI)
@@ -305,12 +333,11 @@ with tab_alimenti:
         else:
             if nuovo:
                 righe.append(riga)
-                for k in [f"nome_{scelta}", f"nota_{scelta}"] + [f"{n}_{scelta}" for n in NUTRIENTI]:
-                    st.session_state.pop(k, None)
             else:
                 righe[int(alimenti.index[alimenti["nome"] == scelta][0])] = riga
             scrivi_alimenti(righe)
-            st.success("Alimento salvato")
+            st.session_state.rn_alim += 1  # campi nuovi, senza i valori appena scritti
+            st.toast("Alimento salvato")
             st.rerun()
 
     if not nuovo:
