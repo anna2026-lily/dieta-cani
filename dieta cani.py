@@ -5,7 +5,7 @@ import gspread
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-st.set_page_config(page_title="Tosca & Evita", page_icon="🐕", layout="centered")
+st.set_page_config(page_title="Tosca & Evita", page_icon="🐕", layout="wide")
 
 CANI = ["Tosca", "Evita"]
 PASTI = ["1° pasto", "2° pasto"]
@@ -81,6 +81,7 @@ def campo(label, valore=None, key=None, contenitore=st):
 
 
 TOLLERANZA = 10  # % di scarto accettato attorno all'obiettivo (verde)
+ALTEZZA_TAB = 35 * (len(NUTRIENTI) + 1) + 16  # tutte le righe visibili, senza scorrere
 LEGENDA = (f"🟩 nei limiti (±{TOLLERANZA}% dell'obiettivo) · "
            "🟥 manca · 🟧 oltre il limite")
 
@@ -139,8 +140,27 @@ with tab_pasto:
             st.rerun()
 
     if st.session_state.carrello:
-        st.dataframe(pd.DataFrame(st.session_state.carrello),
-                     hide_index=True, use_container_width=True)
+        principali = ["kcal", "proteine", "carboidrati", "grassi", "calcio", "fosforo"]
+        car = pd.DataFrame(st.session_state.carrello).merge(
+            alimenti, left_on="alimento", right_on="nome", how="left")
+        for n in principali:
+            car[n] = car[n].fillna(0) * car["grammi"] / 100
+        vista = car[["alimento", "grammi"] + principali].copy()
+        totale = vista[["grammi"] + principali].sum()
+        vista.loc[len(vista)] = ["TOTALE"] + totale.tolist()
+        st.dataframe(vista.round(1), hide_index=True, use_container_width=True)
+        st.caption("kcal · proteine/carboidrati/grassi in g · calcio/fosforo in mg")
+
+        p_cane = profili[profili["cane"] == cane]
+        if not p_cane.empty:
+            obj = p_cane.iloc[0][principali].astype(float)
+            perc = (totale[principali] / obj.where(obj > 0) * 100).dropna().round(0)
+            if not perc.empty:
+                st.caption("Questo pasto copre, dell'obiettivo giornaliero di "
+                           f"{cane}: " + " · ".join(f"{n} {int(v)}%" for n, v in perc.items()))
+        if totale["fosforo"] > 0:
+            st.caption(f"Rapporto calcio/fosforo del pasto: "
+                       f"{totale['calcio'] / totale['fosforo']:.2f}")
         s1, s2 = st.columns(2)
         if s1.button("✅ Salva pasto", type="primary"):
             ora = adesso().strftime("%H:%M")
@@ -171,7 +191,29 @@ with tab_oggi:
             st.dataframe(dd[["ora", "alimento", "grammi"]],
                          hide_index=True, use_container_width=True)
             with st.expander(f"Cambia dosi · {p}"):
-                fatt = campo("Moltiplica le dosi per (1,2 = +20%)", 1.0,
+                st.caption("Dose totale di ogni alimento in questo pasto: "
+                           "cambia il numero e salva.")
+                tot_alim = dd.groupby("alimento")["grammi"].sum()
+                nuove = {}
+                for a, gr in tot_alim.items():
+                    nuove[a] = campo(f"{a} (g)", float(gr),
+                                     key=f"dose_{c}_{p}_{g}_{a}_{gr:g}")
+                if st.button("💾 Salva dosi", key=f"sd_{c}_{p}_{g}"):
+                    nuovo = pasti.copy()
+                    cambiato = False
+                    for a, nv in nuove.items():
+                        vecchia = float(tot_alim[a])
+                        if vecchia > 0 and abs(nv - vecchia) > 1e-9:
+                            idxs = dd.index[dd["alimento"] == a]
+                            nuovo.loc[idxs, "grammi"] = (
+                                nuovo.loc[idxs, "grammi"] * nv / vecchia).round(1)
+                            cambiato = True
+                    if cambiato:
+                        salva_pasti(nuovo)
+                        st.success("Dosi aggiornate")
+                        st.rerun()
+                st.divider()
+                fatt = campo("Oppure moltiplica tutto il pasto per (1,2 = +20%)", 1.0,
                              key=f"mol_{c}_{p}_{g}")
                 if st.button("Applica", key=f"app_{c}_{p}_{g}") and 0.1 <= fatt <= 5:
                     nuovo = pasti.copy()
@@ -187,7 +229,8 @@ with tab_oggi:
                          use_container_width=True)
         else:
             obj = p.iloc[0][NUTRIENTI].astype(float)
-            st.dataframe(tabella_obiettivi(tot, obj), use_container_width=True)
+            st.dataframe(tabella_obiettivi(tot, obj),
+                         use_container_width=True, height=ALTEZZA_TAB)
         if tot["fosforo"] > 0:
             st.caption(f"Rapporto calcio/fosforo: {tot['calcio'] / tot['fosforo']:.2f}")
 
@@ -211,18 +254,19 @@ with tab_riepilogo:
 
     m2 = pasti_con_nutrienti()
     dt = pd.to_datetime(m2["data"], errors="coerce")
-    for c in CANI:
-        st.subheader(c)
+    for c, col in zip(CANI, st.columns(2)):
+        col.subheader(c)
         sel = m2[(dt >= pd.Timestamp(inizio)) & (dt <= pd.Timestamp(fine)) & (m2["cane"] == c)]
         tot = sel[NUTRIENTI].sum()
         p = profili[profili["cane"] == c]
         if p.empty:
-            st.caption("Imposta il profilo nella scheda Profili per vedere cosa manca.")
-            st.dataframe(tot.round(1).rename("assunto").to_frame(),
-                         use_container_width=True)
+            col.caption("Imposta il profilo nella scheda Profili per vedere cosa manca.")
+            col.dataframe(tot.round(1).rename("assunto").to_frame(),
+                          use_container_width=True, height=ALTEZZA_TAB)
         else:
             obj = p.iloc[0][NUTRIENTI].astype(float) * giorni
-            st.dataframe(tabella_obiettivi(tot, obj), use_container_width=True)
+            col.dataframe(tabella_obiettivi(tot, obj),
+                          use_container_width=True, height=ALTEZZA_TAB)
 
 # ---------- ALIMENTI ----------
 with tab_alimenti:
