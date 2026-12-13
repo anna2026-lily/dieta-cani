@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 st.set_page_config(page_title="Tosca & Evita", page_icon="🐕", layout="wide")
 
 CANI = ["Tosca", "Evita"]
-PASTI = ["1° pasto", "2° pasto"]
+PASTI = ["1° pasto", "2° pasto", "3° pasto"]
 # valori per 100 g: kcal, grammi (proteine...fibre), milligrammi (minerali)
 NUTRIENTI = ["kcal", "proteine", "carboidrati", "grassi", "fibre",
              "calcio", "fosforo", "sodio", "potassio", "magnesio", "ferro", "zinco"]
@@ -231,7 +231,8 @@ with tab_oggi:
                            for k, (i, riga) in enumerate(dd.iterrows(), start=1)}
                 scelte = st.multiselect("Seleziona le righe", list(opzioni),
                                         key=f"sel_{c}_{p}_{g}_{rr}")
-                altro = PASTI[1] if p == PASTI[0] else PASTI[0]
+                altro = st.selectbox("Sposta in", [x for x in PASTI if x != p],
+                                     key=f"dest_{c}_{p}_{g}_{rr}")
                 conf = st.checkbox("Confermo l'operazione", key=f"cf_{c}_{p}_{g}_{rr}")
                 b1, b2 = st.columns(2)
                 pronto = bool(scelte) and conf
