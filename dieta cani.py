@@ -51,6 +51,8 @@ def leggi(nome, colonne):
 
 
 alimenti = leggi("alimenti", COL_ALIMENTI)
+alimenti = alimenti.sort_values(
+    "nome", key=lambda s: s.astype(str).str.lower()).reset_index(drop=True)
 pasti = leggi("pasti", COL_PASTI)
 profili = leggi("profili", COL_PROFILI)
 
@@ -116,13 +118,18 @@ def salva_pasti(df):
     st.cache_data.clear()
 
 
-st.title("🐕 Tosca & Evita")
+COLORI = {"Tosca": "blue", "Evita": "violet"}
+cane = st.radio("Di quale cane vuoi occuparti?", CANI, horizontal=True, key="cane_attivo")
+st.header(f"🐕 :{COLORI[cane]}[{cane}]")
+if st.session_state.get("cane_prec") != cane:  # cambio cane: il pasto in preparazione riparte
+    st.session_state.carrello = []
+    st.session_state.cane_prec = cane
+
 tab_pasto, tab_oggi, tab_riepilogo, tab_alimenti, tab_profili, tab_storico = st.tabs(
     ["Pasto", "Oggi", "Riepilogo", "Alimenti", "Profili", "Storico"])
 
 # ---------- PASTO ----------
 with tab_pasto:
-    cane = st.radio("Cane", CANI, horizontal=True)
     c1, c2 = st.columns(2)
     pasto = c1.selectbox("Pasto", PASTI)
     giorno = c2.date_input("Data", adesso().date())
@@ -183,7 +190,7 @@ with tab_oggi:
     g = st.date_input("Giorno", adesso().date(), key="giorno_oggi")
     st.caption(LEGENDA)
     m = pasti_con_nutrienti()
-    for c in CANI:
+    for c in [cane]:
         st.subheader(c)
         d = m[(m["data"].astype(str) == str(g)) & (m["cane"] == c)]
         if d.empty:
@@ -283,7 +290,7 @@ with tab_riepilogo:
 
     m2 = pasti_con_nutrienti()
     dt = pd.to_datetime(m2["data"], errors="coerce")
-    for c, col in zip(CANI, st.columns(2)):
+    for c, col in [(cane, st)]:
         col.subheader(c)
         sel = m2[(dt >= pd.Timestamp(inizio)) & (dt <= pd.Timestamp(fine)) & (m2["cane"] == c)]
         tot = sel[NUTRIENTI].sum()
@@ -358,34 +365,38 @@ with tab_alimenti:
 with tab_profili:
     st.caption("Fabbisogno giornaliero di ogni cane. Imposta tu i valori "
                "(meglio concordarli con il veterinario).")
-    nuovi = []
-    for c in CANI:
-        r = profili[profili["cane"] == c]
-        r = r.iloc[0] if not r.empty else None
-        with st.expander(c, expanded=(c == CANI[0])):
-            peso = campo("Peso (kg)",
-                         float(r["peso_kg"]) if r is not None else None,
-                         key=f"peso_{c}")
-            vals = {}
-            cols = st.columns(2)
-            for i, n in enumerate(NUTRIENTI):
-                vals[n] = campo(f"{n} ({UNITA.get(n, 'mg')})",
-                                float(r[n]) if r is not None else None,
-                                key=f"{n}_{c}", contenitore=cols[i % 2])
-        nuovi.append([c, peso] + [vals[n] for n in NUTRIENTI])
-    if st.button("💾 Salva profili", type="primary"):
+    r = profili[profili["cane"] == cane]
+    r = r.iloc[0] if not r.empty else None
+    peso = campo("Peso (kg)",
+                 float(r["peso_kg"]) if r is not None else None,
+                 key=f"peso_{cane}")
+    vals = {}
+    cols = st.columns(2)
+    for i, n in enumerate(NUTRIENTI):
+        vals[n] = campo(f"{n} ({UNITA.get(n, 'mg')})",
+                        float(r[n]) if r is not None else None,
+                        key=f"{n}_{cane}", contenitore=cols[i % 2])
+    if st.button(f"💾 Salva profilo di {cane}", type="primary"):
+        righe = []
+        for c in CANI:
+            if c == cane:
+                righe.append([c, peso] + [vals[n] for n in NUTRIENTI])
+            else:  # l'altro cane resta com'è
+                o = profili[profili["cane"] == c]
+                if not o.empty:
+                    righe.append(o.iloc[0][COL_PROFILI].tolist())
         w = scheda("profili", COL_PROFILI)
         w.clear()
-        w.update(range_name="A1", values=[COL_PROFILI] + nuovi)
+        w.update(range_name="A1", values=[COL_PROFILI] + righe)
         st.cache_data.clear()
-        st.success("Profili salvati")
+        st.toast(f"Profilo di {cane} salvato")
         st.rerun()
 
 # ---------- STORICO ----------
 with tab_storico:
     st.caption("Qui puoi correggere i pasti (tocca una cella) o eliminarli "
                "(spunta 'elimina'). Le modifiche si applicano solo dopo la conferma.")
-    f = st.radio("Cane", ["Tutti"] + CANI, horizontal=True, key="filtro_storico")
+    f = cane
     gs = st.date_input("Giorno", adesso().date(), key="giorno_storico")
     mask = pasti["data"].astype(str) == str(gs)
     if f != "Tutti":
