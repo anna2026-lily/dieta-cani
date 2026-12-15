@@ -384,7 +384,9 @@ with tab_profili:
             else:  # l'altro cane resta com'è
                 o = profili[profili["cane"] == c]
                 if not o.empty:
-                    righe.append(o.iloc[0][COL_PROFILI].tolist())
+                    riga_o = o.iloc[0]
+                    righe.append([c, float(riga_o["peso_kg"])] +
+                                 [float(riga_o[n]) for n in NUTRIENTI])
         w = scheda("profili", COL_PROFILI)
         w.clear()
         w.update(range_name="A1", values=[COL_PROFILI] + righe)
