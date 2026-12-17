@@ -14,7 +14,7 @@ NUTRIENTI = ["kcal", "proteine", "carboidrati", "grassi", "fibre",
              "calcio", "fosforo", "sodio", "potassio", "magnesio", "ferro", "zinco"]
 COL_ALIMENTI = ["nome"] + NUTRIENTI + ["nota"]
 COL_PASTI = ["data", "ora", "cane", "pasto", "alimento", "grammi"]
-COL_PROFILI = ["cane", "peso_kg"] + NUTRIENTI
+COL_PROFILI = ["cane", "peso_kg"] + NUTRIENTI + [f"max_{n}" for n in NUTRIENTI]
 UNITA = {"kcal": "kcal", "proteine": "g", "carboidrati": "g", "grassi": "g", "fibre": "g"}
 
 
@@ -43,7 +43,7 @@ def leggi(nome, colonne):
     righe = scheda(nome, colonne).get_all_records(numericise_ignore=["all"])
     df = pd.DataFrame(righe, columns=colonne)
     for c in colonne:
-        if c in NUTRIENTI or c in ("grammi", "peso_kg"):
+        if c in NUTRIENTI or c in ("grammi", "peso_kg") or c.startswith("max_"):
             df[c] = pd.to_numeric(
                 df[c].astype(str).str.strip().str.replace(",", ".", regex=False),
                 errors="coerce").fillna(0.0)
@@ -82,40 +82,60 @@ def campo(label, valore=None, key=None, contenitore=st):
         return 0.0
 
 
-TOLLERANZA = 10  # % di scarto accettato attorno all'obiettivo (verde)
 ALTEZZA_TAB = 35 * (len(NUTRIENTI) + 1) + 16  # tutte le righe visibili, senza scorrere
-LEGENDA = (f"🟩 nei limiti (±{TOLLERANZA}% dell'obiettivo) · "
-           "🟥 manca · 🟧 oltre il limite")
+LEGENDA = ("🟦 sotto il minimo · 🟩 nei limiti · "
+           "🟧 oltre metà strada tra minimo e massimo · 🟥 massimo raggiunto o superato")
 
 
-def tabella_obiettivi(tot, obj):
+def limiti(riga):
+    """Minimi e massimi giornalieri (due serie indicizzate per nutriente)."""
+    mn = pd.Series([float(riga[n]) for n in NUTRIENTI], index=NUTRIENTI)
+    mx = pd.Series([float(riga[f"max_{n}"]) for n in NUTRIENTI], index=NUTRIENTI)
+    return mn, mx
+
+
+def tabella_obiettivi(tot, mn, mx):
     df = pd.DataFrame({
         "assunto": tot,
-        "obiettivo": obj,
-        "manca": (obj - tot).clip(lower=0),
-        "oltre": (tot - obj).clip(lower=0),
-        "%": (tot / obj.where(obj > 0) * 100).round(0)})
+        "minimo": mn,
+        "massimo": mx,
+        "manca al minimo": (mn - tot).clip(lower=0),
+        "oltre il massimo": (tot - mx.where(mx > 0)).clip(lower=0).fillna(0),
+        "% del minimo": (tot / mn.where(mn > 0) * 100).round(0),
+        "% del massimo": (tot / mx.where(mx > 0) * 100).round(0)})
 
     def colore(riga):
-        p = riga["%"]
-        if pd.isna(p):
-            return [""] * len(riga)
-        if p < 100 - TOLLERANZA:
-            bg = "#c62828"
-        elif p > 100 + TOLLERANZA:
-            bg = "#ef6c00"
+        a, lo, hi = riga["assunto"], riga["minimo"], riga["massimo"]
+        if hi > 0 and a >= hi:
+            bg = "#c62828"      # rosso: massimo raggiunto o superato
+        elif lo > 0 and a < lo:
+            bg = "#1565c0"      # blu: sotto il minimo
+        elif hi > lo > 0 and a >= (lo + hi) / 2:
+            bg = "#ef6c00"      # arancione: oltre metà strada verso il massimo
+        elif lo > 0 or hi > 0:
+            bg = "#2e7d32"      # verde: nei limiti
         else:
-            bg = "#2e7d32"
+            return [""] * len(riga)
         return [f"background-color: {bg}; color: white"] * len(riga)
 
     return df.style.apply(colore, axis=1).format(precision=1, na_rep="–")
 
 
-def salva_pasti(df):
-    w = scheda("pasti", COL_PASTI)
-    w.clear()
-    w.update(range_name="A1", values=[COL_PASTI] + df[COL_PASTI].values.tolist())
+def scrivi_scheda(nome, colonne, righe):
+    """Scrive prima i dati nuovi; poi svuota solo le righe rimaste in più.
+    Se qualcosa va storto durante la scrittura, i dati vecchi non vengono cancellati."""
+    w = scheda(nome, colonne)
+    pulite = [[v.item() if hasattr(v, "item") else v for v in r] for r in righe]
+    dati = [colonne] + pulite
+    prima = len(w.col_values(1))
+    w.update(range_name="A1", values=dati)
+    if prima > len(dati):
+        w.batch_clear([f"A{len(dati) + 1}:{chr(64 + len(colonne))}{prima}"])
     st.cache_data.clear()
+
+
+def salva_pasti(df):
+    scrivi_scheda("pasti", COL_PASTI, df[COL_PASTI].values.tolist())
 
 
 COLORI = {"Tosca": "blue", "Evita": "violet"}
@@ -264,8 +284,8 @@ with tab_oggi:
             st.dataframe(tot.round(1).rename("assunto").to_frame(),
                          use_container_width=True)
         else:
-            obj = p.iloc[0][NUTRIENTI].astype(float)
-            st.dataframe(tabella_obiettivi(tot, obj),
+            mn, mx = limiti(p.iloc[0])
+            st.dataframe(tabella_obiettivi(tot, mn, mx),
                          use_container_width=True, height=ALTEZZA_TAB)
         if tot["fosforo"] > 0:
             st.caption(f"Rapporto calcio/fosforo: {tot['calcio'] / tot['fosforo']:.2f}")
@@ -300,8 +320,8 @@ with tab_riepilogo:
             col.dataframe(tot.round(1).rename("assunto").to_frame(),
                           use_container_width=True, height=ALTEZZA_TAB)
         else:
-            obj = p.iloc[0][NUTRIENTI].astype(float) * giorni
-            col.dataframe(tabella_obiettivi(tot, obj),
+            mn, mx = limiti(p.iloc[0])
+            col.dataframe(tabella_obiettivi(tot, mn * giorni, mx * giorni),
                           use_container_width=True, height=ALTEZZA_TAB)
 
 # ---------- ALIMENTI ----------
@@ -326,10 +346,7 @@ with tab_alimenti:
                         key=f"{n}_{scelta}_{ra}", contenitore=cols[i % 2])
 
     def scrivi_alimenti(righe):
-        w = scheda("alimenti", COL_ALIMENTI)
-        w.clear()
-        w.update(range_name="A1", values=[COL_ALIMENTI] + righe)
-        st.cache_data.clear()
+        scrivi_scheda("alimenti", COL_ALIMENTI, righe)
 
     if st.button("💾 Salva alimento", type="primary"):
         righe = alimenti[COL_ALIMENTI].values.tolist()
@@ -370,27 +387,32 @@ with tab_profili:
     peso = campo("Peso (kg)",
                  float(r["peso_kg"]) if r is not None else None,
                  key=f"peso_{cane}")
-    vals = {}
-    cols = st.columns(2)
-    for i, n in enumerate(NUTRIENTI):
-        vals[n] = campo(f"{n} ({UNITA.get(n, 'mg')})",
+    st.caption("Minimo = quanto deve assumere al giorno. "
+               "Massimo = limite da non superare (lascia vuoto se non c'è).")
+    vals, maxs = {}, {}
+    for n in NUTRIENTI:
+        a, b = st.columns(2)
+        u = UNITA.get(n, "mg")
+        vals[n] = campo(f"{n} · minimo ({u})",
                         float(r[n]) if r is not None else None,
-                        key=f"{n}_{cane}", contenitore=cols[i % 2])
+                        key=f"{n}_{cane}", contenitore=a)
+        maxs[n] = campo(f"{n} · massimo ({u})",
+                        (float(r[f"max_{n}"]) or None) if r is not None else None,
+                        key=f"max_{n}_{cane}", contenitore=b)
     if st.button(f"💾 Salva profilo di {cane}", type="primary"):
         righe = []
         for c in CANI:
             if c == cane:
-                righe.append([c, peso] + [vals[n] for n in NUTRIENTI])
+                righe.append([c, peso] + [vals[n] for n in NUTRIENTI]
+                             + [maxs[n] for n in NUTRIENTI])
             else:  # l'altro cane resta com'è
                 o = profili[profili["cane"] == c]
                 if not o.empty:
                     riga_o = o.iloc[0]
-                    righe.append([c, float(riga_o["peso_kg"])] +
-                                 [float(riga_o[n]) for n in NUTRIENTI])
-        w = scheda("profili", COL_PROFILI)
-        w.clear()
-        w.update(range_name="A1", values=[COL_PROFILI] + righe)
-        st.cache_data.clear()
+                    righe.append([c, float(riga_o["peso_kg"])]
+                                 + [float(riga_o[n]) for n in NUTRIENTI]
+                                 + [float(riga_o[f"max_{n}"]) for n in NUTRIENTI])
+        scrivi_scheda("profili", COL_PROFILI, righe)
         st.toast(f"Profilo di {cane} salvato")
         st.rerun()
 
@@ -423,10 +445,6 @@ with tab_storico:
             nuovo = pasti.copy()
             nuovo.loc[ed.index, COL_PASTI] = ed[COL_PASTI]
             nuovo = nuovo.drop(index=ed.index[ed["elimina"]])
-            w = scheda("pasti", COL_PASTI)
-            w.clear()
-            w.update(range_name="A1",
-                     values=[COL_PASTI] + nuovo[COL_PASTI].values.tolist())
-            st.cache_data.clear()
+            salva_pasti(nuovo)
             st.success("Pasti aggiornati")
             st.rerun()
